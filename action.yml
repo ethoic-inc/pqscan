@@ -1,0 +1,91 @@
+name: PQScan
+description: Find quantum-vulnerable cryptography (RSA, ECDH, ECDSA, classical TLS) in code, configs, keys and live endpoints.
+author: Ethoic Inc
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: Files or folder to scan, separated by spaces.
+    default: "."
+  fail-on:
+    description: "Fail the step on findings at this severity or above: `high` (default), `medium`, `low` or `never`."
+    default: high
+  exclude:
+    description: Glob patterns to skip, one per line (for example `tests/**`).
+    default: ""
+  tls-targets:
+    description: "Optional hosts to check over TLS, separated by spaces or new lines (for example `example.com api.example.com:8443`)."
+    default: ""
+  sarif-file:
+    description: "If set, also write a SARIF report of the code scan here for github/codeql-action/upload-sarif."
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install pqscan
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        ACTION_REPO: ${{ github.action_repository }}
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/pqscan-bin"
+        mkdir -p "$bin"
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) target=x86_64-unknown-linux-gnu ;;
+          Linux-ARM64) target=aarch64-unknown-linux-gnu ;;
+          macOS-ARM64) target=aarch64-apple-darwin ;;
+          *) target="" ;;
+        esac
+        # A version tag (v1.2.3) downloads the release build and checks its SHA-256.
+        # Any other ref (a branch, a commit, ./ in this repo) builds from source.
+        if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -n "$target" && -n "$ACTION_REPO" ]]; then
+          url="https://github.com/$ACTION_REPO/releases/download/$ACTION_REF/pqscan-$target.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pqscan.tar.gz" "$url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pqscan.tar.gz.sha256" "$url.sha256"
+          expected=$(cut -d' ' -f1 < "$RUNNER_TEMP/pqscan.tar.gz.sha256")
+          if command -v sha256sum >/dev/null; then actual=$(sha256sum "$RUNNER_TEMP/pqscan.tar.gz" | cut -d' ' -f1)
+          else actual=$(shasum -a 256 "$RUNNER_TEMP/pqscan.tar.gz" | cut -d' ' -f1); fi
+          if [[ "$expected" != "$actual" ]]; then echo "::error::pqscan download checksum mismatch"; exit 1; fi
+          tar -xzf "$RUNNER_TEMP/pqscan.tar.gz" -C "$bin"
+        else
+          # shortcut: source builds are not cached; add Swatinem/rust-cache if ref builds get slow.
+          cargo build --release --locked --quiet --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml" --target-dir "$RUNNER_TEMP/pqscan-target"
+          cp "$RUNNER_TEMP/pqscan-target/release/pqscan" "$bin/"
+        fi
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/pqscan" --version
+
+    - name: Scan code and keys
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        set -euo pipefail
+        read -r -a paths <<< "$INPUT_PATH"
+        args=()
+        while IFS= read -r glob; do
+          glob="${glob#"${glob%%[![:space:]]*}"}"; glob="${glob%"${glob##*[![:space:]]}"}"
+          [[ -n "$glob" ]] && args+=(--exclude "$glob")
+        done <<< "$INPUT_EXCLUDE"
+        if [[ -n "$INPUT_SARIF" ]]; then
+          pqscan scan "${paths[@]}" ${args[@]+"${args[@]}"} --format sarif --fail-on never -o "$INPUT_SARIF"
+        fi
+        pqscan scan "${paths[@]}" ${args[@]+"${args[@]}"} --fail-on "$INPUT_FAIL_ON"
+
+    - name: Check TLS endpoints
+      if: inputs.tls-targets != ''
+      shell: bash
+      env:
+        INPUT_TARGETS: ${{ inputs.tls-targets }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        read -r -d '' -a targets <<< "$INPUT_TARGETS" || true
+        pqscan tls "${targets[@]}" --fail-on "$INPUT_FAIL_ON"

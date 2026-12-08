@@ -17,9 +17,11 @@ Updated 2026-12-08.
 
 ## Next
 
-1. Maintainer: approve creating the public repo and pushing; turn on immutable releases in repo settings before the first tag; CI must pass on GitHub (the Action smoke job is only testable there).
-2. Tag `v0.1.0` to build release binaries, then confirm the Action's download and provenance check work with `@v0.1.0` (check the run's notice line).
-3. Optional after release: `cargo publish`, Marketplace listing.
+1. Live: v0.1.0 released 2026-12-08 (immutable releases on; macOS binary checksum and provenance verified by hand). v1.0.0 is prepared on this branch.
+2. Maintainer: `cargo login` with a crates.io token, then `cargo publish --locked` from main after this merges (name `pqscan` was free on 2026-12-08).
+3. Tag `v1.0.0`; then in the release's web UI tick "Publish this Action to the GitHub Marketplace" (needs the org's Developer Agreement and 2FA; web UI only). The name "PQScan" had no Marketplace match on 2026-12-08.
+4. After each release, bump the `release-action` CI job and the README pin to the new tag.
+5. GitHub macOS runners are capacity-limited: a job cancelled with 0 steps ("not acquired by Runner") is a rerun, not a code failure.
 
 ## Known limits
 

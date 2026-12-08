@@ -16,11 +16,13 @@ NIST finalized the replacements in 2024: ML-KEM (FIPS 203) for key exchange, ML-
 
 ## Install
 
-From source (Rust 1.88+):
+From [crates.io](https://crates.io/crates/pqscan) (Rust 1.88+):
 
 ```bash
-cargo install --git https://github.com/ethoic-inc/pqscan --locked
+cargo install pqscan --locked
 ```
+
+Or the latest source: `cargo install --git https://github.com/ethoic-inc/pqscan --locked`.
 
 Prebuilt binaries for Linux (x86_64, arm64) and macOS (arm64) are attached to each [release](https://github.com/ethoic-inc/pqscan/releases), with a SHA-256 file next to each one.
 
@@ -88,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ethoic-inc/pqscan@v0.1.0
+      - uses: ethoic-inc/pqscan@v1.0.0
         with:
           fail-on: high
           exclude: |
@@ -109,7 +111,7 @@ jobs:
 | `tls-targets` | | Hosts to check over TLS, separated by spaces or new lines. |
 | `sarif-file` | | Also write a SARIF report of the code scan here. |
 
-Runs on Linux (x64, arm64) and macOS (arm64) runners. A version tag (`@v0.1.0`) downloads the release binary, checks its SHA-256 and verifies its signed [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) with the `gh` CLI. Any other ref, or a release with no binary for the runner, builds from source with the runner's Rust toolchain. Pin to a full commit SHA if your policy requires it. If the code scan fails, the TLS check still runs.
+Runs on Linux (x64, arm64) and macOS (arm64) runners. A version tag (`@v1.0.0`) downloads the release binary, checks its SHA-256 and verifies its signed [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) with the `gh` CLI. Any other ref, or a release with no binary for the runner, builds from source with the runner's Rust toolchain. Pin to a full commit SHA if your policy requires it (that path builds from source). If the code scan fails, the TLS check still runs.
 
 ## Rules
 

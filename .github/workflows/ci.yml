@@ -70,6 +70,26 @@ jobs:
             *.go
           fail-on: high
 
+  release-action:
+    name: Action from a published release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Exercises the download, checksum and provenance path users get from a version tag.
+      # Our own release tag; immutable releases keep it fixed. Bump after each release.
+      - name: Scan with the latest release
+        uses: ethoic-inc/pqscan@v0.1.0
+        with:
+          path: examples/demo
+          fail-on: never
+          sarif-file: release.sarif
+      - name: Check the SARIF
+        run: jq -e '.runs[0].results | length > 0' release.sarif
+
   tls:
     name: Live TLS check (informational)
     runs-on: ubuntu-24.04

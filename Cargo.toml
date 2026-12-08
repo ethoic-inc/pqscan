@@ -1,6 +1,6 @@
 [package]
 name = "pqscan"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Find quantum-vulnerable cryptography in code, keys, configs and live TLS endpoints"

@@ -178,13 +178,33 @@ pub fn scan_target(target: &str, timeout: Duration) -> Result<Vec<Finding>> {
 
     let server_name =
         ServerName::try_from(host.clone()).with_context(|| format!("bad host name: {host}"))?;
-    let addr = (host.as_str(), port)
+    // shortcut: DNS resolution uses the system resolver without its own timeout.
+    let addrs: Vec<_> = (host.as_str(), port)
         .to_socket_addrs()
         .with_context(|| format!("cannot resolve {host}"))?
-        .next()
-        .ok_or_else(|| anyhow!("no address for {host}"))?;
-    let mut sock = TcpStream::connect_timeout(&addr, timeout)
-        .with_context(|| format!("cannot connect to {location}"))?;
+        .collect();
+    anyhow::ensure!(!addrs.is_empty(), "no address for {host}");
+    // Try each address (an unreachable IPv6 must not hide a working IPv4) within one deadline.
+    let deadline = std::time::Instant::now() + timeout;
+    let mut last_err = None;
+    let mut sock = None;
+    for addr in &addrs {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(addr, left) {
+            Ok(s) => {
+                sock = Some(s);
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let mut sock = sock.ok_or_else(|| match last_err {
+        Some(e) => anyhow!("cannot connect to {location}: {e}"),
+        None => anyhow!("cannot connect to {location}: timed out"),
+    })?;
     sock.set_read_timeout(Some(timeout))?;
     sock.set_write_timeout(Some(timeout))?;
 

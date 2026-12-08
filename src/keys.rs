@@ -122,24 +122,69 @@ pub fn key_finding(
     }
 }
 
-fn line_of(text: &str, byte_offset: usize) -> usize {
-    text[..byte_offset.min(text.len())]
-        .bytes()
-        .filter(|b| *b == b'\n')
-        .count()
-        + 1
+/// Stop after this many PEM headers in one file, so crafted input can't stall a scan.
+const MAX_PEM_BLOCKS: usize = 1000;
+
+fn parse_block(location: &str, line: Option<usize>, label: &str, block: &str) -> Option<Finding> {
+    let (_, pem) = x509_parser::pem::parse_x509_pem(block.as_bytes()).ok()?;
+    match label {
+        "CERTIFICATE" | "TRUSTED CERTIFICATE" => {
+            let (_, cert) = X509Certificate::from_der(&pem.contents).ok()?;
+            let subject = crate::model::clean(&cert.subject().to_string(), 80);
+            Some(key_finding(
+                location,
+                line,
+                &format!("certificate {subject}"),
+                cert.public_key(),
+            ))
+        }
+        "PUBLIC KEY" => {
+            let (_, spki) = SubjectPublicKeyInfo::from_der(&pem.contents).ok()?;
+            Some(key_finding(location, line, "public key", &spki))
+        }
+        _ => None,
+    }
 }
 
+/// Report private keys by label only, and parse certificates and public keys.
+/// One forward pass over the lines: linear in the file size whatever the input.
 pub fn scan_pem(location: &str, text: &str) -> Vec<Finding> {
     static BEGIN: OnceLock<Regex> = OnceLock::new();
     let begin = BEGIN.get_or_init(|| Regex::new(r"-----BEGIN ([A-Z0-9 ]{1,40})-----").unwrap());
     let mut out = Vec::new();
-    for caps in begin.captures_iter(text) {
-        let label = &caps[1];
-        let start = caps.get(0).unwrap().start();
-        let line = Some(line_of(text, start));
+    // (label, end marker, line number, byte offset of the BEGIN marker)
+    let mut open: Option<(String, String, usize, usize)> = None;
+    let mut offset = 0;
+    let mut headers = 0;
+    for (i, raw) in text.split_inclusive('\n').enumerate() {
+        let line_start = offset;
+        offset += raw.len();
+        if let Some((_, end_marker, _, _)) = &open
+            && raw.contains(end_marker.as_str())
+        {
+            let (label, _, line, start) = open.take().unwrap();
+            out.extend(parse_block(
+                location,
+                Some(line),
+                &label,
+                &text[start..offset],
+            ));
+            continue;
+        }
+        if !raw.contains("-----BEGIN ") {
+            continue;
+        }
+        let Some(caps) = begin.captures(raw) else {
+            continue;
+        };
+        headers += 1;
+        if headers > MAX_PEM_BLOCKS {
+            break;
+        }
+        let label = caps[1].to_string();
+        let whole = caps.get(0).unwrap();
         if label.contains("PRIVATE KEY") {
-            let alg = match label {
+            let alg = match label.as_str() {
                 "RSA PRIVATE KEY" => "RSA",
                 "EC PRIVATE KEY" => "EC",
                 "DSA PRIVATE KEY" => "DSA",
@@ -150,37 +195,24 @@ pub fn scan_pem(location: &str, text: &str) -> Vec<Finding> {
             out.push(Finding {
                 rule: rule("PQ401"),
                 location: location.into(),
-                line,
+                line: Some(i + 1),
                 detail: format!("{alg} private key ({label})"),
             });
+            open = None;
             continue;
         }
         let end_marker = format!("-----END {label}-----");
-        let Some(end_rel) = text[start..].find(&end_marker) else {
-            continue;
-        };
-        let block = &text[start..start + end_rel + end_marker.len()];
-        let Ok((_, pem)) = x509_parser::pem::parse_x509_pem(block.as_bytes()) else {
-            continue;
-        };
-        match label {
-            "CERTIFICATE" | "TRUSTED CERTIFICATE" => {
-                if let Ok((_, cert)) = X509Certificate::from_der(&pem.contents) {
-                    let subject = crate::model::clean(&cert.subject().to_string(), 80);
-                    out.push(key_finding(
-                        location,
-                        line,
-                        &format!("certificate {subject}"),
-                        cert.public_key(),
-                    ));
-                }
-            }
-            "PUBLIC KEY" => {
-                if let Ok((_, spki)) = SubjectPublicKeyInfo::from_der(&pem.contents) {
-                    out.push(key_finding(location, line, "public key", &spki));
-                }
-            }
-            _ => {}
+        let start = line_start + whole.start();
+        if raw[whole.end()..].contains(end_marker.as_str()) {
+            out.extend(parse_block(
+                location,
+                Some(i + 1),
+                &label,
+                &text[start..offset],
+            ));
+        } else {
+            // A new BEGIN abandons an unterminated block, so END is never searched past it.
+            open = Some((label, end_marker, i + 1, start));
         }
     }
     out

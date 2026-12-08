@@ -29,14 +29,14 @@ fn demo_findings_and_exit_code() {
         })
         .collect();
     for (id, loc) in [
-        ("PQ101", "app.py"),
-        ("PQ102", "app.py"),
-        ("PQ302", "app.py"),
-        ("PQ304", "nginx.conf"),
-        ("PQ105", "nginx.conf"),
-        ("PQ402", "server.crt"),
-        ("PQ403", "deploy_key.pub"),
-        ("PQ901", "server.go"),
+        ("PQ101", "examples/demo/app.py"),
+        ("PQ102", "examples/demo/app.py"),
+        ("PQ302", "examples/demo/app.py"),
+        ("PQ304", "examples/demo/nginx.conf"),
+        ("PQ105", "examples/demo/nginx.conf"),
+        ("PQ402", "examples/demo/server.crt"),
+        ("PQ403", "examples/demo/deploy_key.pub"),
+        ("PQ901", "examples/demo/server.go"),
     ] {
         assert!(
             hits.contains(&(id.into(), loc.into())),

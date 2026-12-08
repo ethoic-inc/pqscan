@@ -69,12 +69,19 @@ pub struct Finding {
     pub detail: String,
 }
 
-/// Make untrusted text safe to print: no control characters, bounded length.
+/// Control characters and invisible format characters (bidi overrides, zero-width marks)
+/// that can fake terminal output, GitHub workflow commands or hide text.
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// Make untrusted text safe to print: no control or bidi characters, bounded length.
 pub fn clean(s: &str, max: usize) -> String {
     let mut out: String = s
         .trim()
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if is_unsafe_char(c) { ' ' } else { c })
         .collect();
     if out.chars().count() > max {
         out = out.chars().take(max).collect::<String>() + "...";
@@ -90,5 +97,6 @@ mod tests {
     fn clean_strips_control_chars_and_truncates() {
         assert_eq!(clean("  a\x1b[31mb\t ", 50), "a [31mb");
         assert_eq!(clean("abcdef", 3), "abc...");
+        assert_eq!(clean("a\u{202E}b\u{200B}c", 50), "a b c");
     }
 }

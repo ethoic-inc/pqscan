@@ -21,6 +21,9 @@ inputs:
   sarif-file:
     description: "If set, also write a SARIF report of the code scan here for github/codeql-action/upload-sarif."
     default: ""
+  token:
+    description: Token used to verify the release binary's build provenance. The default needs no setup.
+    default: ${{ github.token }}
 
 runs:
   using: composite
@@ -30,6 +33,7 @@ runs:
       env:
         ACTION_REF: ${{ github.action_ref }}
         ACTION_REPO: ${{ github.action_repository }}
+        GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
         bin="$RUNNER_TEMP/pqscan-bin"
@@ -38,21 +42,36 @@ runs:
           Linux-X64) target=x86_64-unknown-linux-gnu ;;
           Linux-ARM64) target=aarch64-unknown-linux-gnu ;;
           macOS-ARM64) target=aarch64-apple-darwin ;;
+          Windows-*) echo "::error::pqscan does not support Windows runners yet. Use ubuntu-latest or macos-latest."; exit 1 ;;
           *) target="" ;;
         esac
-        # A version tag (v1.2.3) downloads the release build and checks its SHA-256.
-        # Any other ref (a branch, a commit, ./ in this repo) builds from source.
+        installed=""
+        # A version tag (v1.2.3) downloads the release build, checks its SHA-256 and,
+        # where the gh CLI is present, its signed build provenance.
         if [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -n "$target" && -n "$ACTION_REPO" ]]; then
           url="https://github.com/$ACTION_REPO/releases/download/$ACTION_REF/pqscan-$target.tar.gz"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pqscan.tar.gz" "$url"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pqscan.tar.gz.sha256" "$url.sha256"
-          expected=$(cut -d' ' -f1 < "$RUNNER_TEMP/pqscan.tar.gz.sha256")
-          if command -v sha256sum >/dev/null; then actual=$(sha256sum "$RUNNER_TEMP/pqscan.tar.gz" | cut -d' ' -f1)
-          else actual=$(shasum -a 256 "$RUNNER_TEMP/pqscan.tar.gz" | cut -d' ' -f1); fi
-          if [[ "$expected" != "$actual" ]]; then echo "::error::pqscan download checksum mismatch"; exit 1; fi
-          tar -xzf "$RUNNER_TEMP/pqscan.tar.gz" -C "$bin"
-        else
+          tarball="$RUNNER_TEMP/pqscan-$target.tar.gz"
+          if curl -fsSL --retry 3 -o "$tarball" "$url" && curl -fsSL --retry 3 -o "$tarball.sha256" "$url.sha256"; then
+            expected=$(cut -d' ' -f1 < "$tarball.sha256")
+            if command -v sha256sum >/dev/null; then actual=$(sha256sum "$tarball" | cut -d' ' -f1)
+            else actual=$(shasum -a 256 "$tarball" | cut -d' ' -f1); fi
+            if [[ "$expected" != "$actual" ]]; then echo "::error::pqscan download checksum mismatch"; exit 1; fi
+            if command -v gh >/dev/null; then
+              gh attestation verify "$tarball" --repo "$ACTION_REPO" >/dev/null || { echo "::error::pqscan build provenance did not verify"; exit 1; }
+              echo "::notice::pqscan $ACTION_REF: release binary, checksum and build provenance verified"
+            else
+              echo "::notice::pqscan $ACTION_REF: release binary, checksum verified (gh CLI not found, provenance not checked)"
+            fi
+            tar -xzf "$tarball" -C "$bin"
+            installed=yes
+          else
+            echo "::warning::pqscan release binary not found at $url; building from source"
+          fi
+        fi
+        if [[ -z "$installed" ]]; then
+          # Any other ref (a branch, a commit, ./ in this repo) builds from source.
           # shortcut: source builds are not cached; add Swatinem/rust-cache if ref builds get slow.
+          echo "::notice::pqscan ${ACTION_REF:-local}: building from source"
           cargo build --release --locked --quiet --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml" --target-dir "$RUNNER_TEMP/pqscan-target"
           cp "$RUNNER_TEMP/pqscan-target/release/pqscan" "$bin/"
         fi
@@ -75,12 +94,13 @@ runs:
           [[ -n "$glob" ]] && args+=(--exclude "$glob")
         done <<< "$INPUT_EXCLUDE"
         if [[ -n "$INPUT_SARIF" ]]; then
-          pqscan scan "${paths[@]}" ${args[@]+"${args[@]}"} --format sarif --fail-on never -o "$INPUT_SARIF"
+          pqscan scan ${args[@]+"${args[@]}"} --format sarif --fail-on never -o "$INPUT_SARIF" -- "${paths[@]}"
         fi
-        pqscan scan "${paths[@]}" ${args[@]+"${args[@]}"} --fail-on "$INPUT_FAIL_ON"
+        pqscan scan ${args[@]+"${args[@]}"} --fail-on "$INPUT_FAIL_ON" -- "${paths[@]}"
 
     - name: Check TLS endpoints
-      if: inputs.tls-targets != ''
+      # Runs even when the code scan failed, so one run reports both.
+      if: ${{ !cancelled() && inputs.tls-targets != '' }}
       shell: bash
       env:
         INPUT_TARGETS: ${{ inputs.tls-targets }}
@@ -88,4 +108,4 @@ runs:
       run: |
         set -euo pipefail
         read -r -d '' -a targets <<< "$INPUT_TARGETS" || true
-        pqscan tls "${targets[@]}" --fail-on "$INPUT_FAIL_ON"
+        pqscan tls --fail-on "$INPUT_FAIL_ON" -- "${targets[@]}"

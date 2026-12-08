@@ -1,11 +1,12 @@
 //! Walks files and applies source rules and key checks.
 
 use crate::keys;
-use crate::model::{Category, Finding, clean};
+use crate::model::{Category, Finding, clean, is_unsafe_char};
 use crate::rules;
 use anyhow::{Context, Result};
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
+use std::collections::HashSet;
 use std::path::Path;
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -123,16 +124,41 @@ fn kind_of(path: &Path) -> (bool, bool) {
     (is_source, is_key)
 }
 
-/// Display path relative to the scan root, with forward slashes (SARIF and GitHub expect this).
-fn display_path(root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(root).unwrap_or(path);
+/// Path relative to the working directory (the repo root in CI, so SARIF maps to files),
+/// with forward slashes. Characters that could fake terminal output or GitHub workflow
+/// commands are replaced, because file names come from untrusted pull requests.
+fn display_path(cwd: Option<&Path>, path: &Path) -> String {
+    let rel = cwd
+        .and_then(|c| path.strip_prefix(c).ok())
+        .filter(|r| !r.as_os_str().is_empty())
+        .unwrap_or(path);
     let s = rel.to_string_lossy().replace('\\', "/");
-    if s.is_empty() {
-        path.to_string_lossy().replace('\\', "/")
-    } else {
-        s
-    }
+    let s = s.strip_prefix("./").unwrap_or(&s);
+    s.chars()
+        .map(|c| if is_unsafe_char(c) { '?' } else { c })
+        .collect()
 }
+
+/// Lines that are, or may be, inside a PEM private key. Their text is never echoed:
+/// base64 key bytes can match word-bounded rules such as `\bX25519\b`.
+fn private_key_lines(text: &str) -> HashSet<usize> {
+    let mut hidden = HashSet::new();
+    let mut inside = false;
+    for (i, line) in text.lines().enumerate() {
+        let names_key = line.contains("PRIVATE KEY");
+        if inside || names_key {
+            hidden.insert(i + 1);
+        }
+        if names_key && line.contains("-----BEGIN ") && !line.contains("-----END ") {
+            inside = true;
+        } else if inside && line.contains("-----END ") {
+            inside = false;
+        }
+    }
+    hidden
+}
+
+const HIDDEN_DETAIL: &str = "line not shown: it may contain private key material";
 
 fn is_comment(line: &str) -> bool {
     let t = line.trim_start();
@@ -147,6 +173,7 @@ pub fn scan_text(location: &str, text: &str, is_source: bool, is_key: bool) -> V
     if text.contains("-----BEGIN ") {
         out.extend(keys::scan_pem(location, text));
     }
+    let hidden = private_key_lines(text);
     for (i, line) in text.lines().enumerate() {
         if line.len() > MAX_LINE_CHARS || line.contains(SUPPRESS) {
             continue;
@@ -161,16 +188,20 @@ pub fn scan_text(location: &str, text: &str, is_source: bool, is_key: bool) -> V
                     rule: r.info,
                     location: location.into(),
                     line: Some(i + 1),
-                    detail: clean(line, 160),
+                    detail: if hidden.contains(&(i + 1)) {
+                        HIDDEN_DETAIL.into()
+                    } else {
+                        clean(line, 160)
+                    },
                 });
             }
         }
-        if is_source || is_key {
+        if (is_source || is_key) && !hidden.contains(&(i + 1)) {
             out.extend(keys::scan_ssh_line(location, i + 1, line));
         }
     }
     // A line suppressed with pqscan:ignore also silences a PEM block that starts on it.
-    let suppressed: Vec<usize> = text
+    let suppressed: HashSet<usize> = text
         .lines()
         .enumerate()
         .filter(|(_, l)| l.contains(SUPPRESS))
@@ -186,6 +217,7 @@ pub fn scan_paths(
     stats: &mut ScanStats,
 ) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
+    let cwd = std::env::current_dir().ok();
     for p in paths {
         let root = Path::new(p);
         anyhow::ensure!(root.exists(), "path not found: {p}");
@@ -247,7 +279,7 @@ pub fn scan_paths(
             stats.files += 1;
             let text = String::from_utf8_lossy(&bytes);
             findings.extend(scan_text(
-                &display_path(root_dir, path),
+                &display_path(cwd.as_deref(), path),
                 &text,
                 is_source,
                 is_key,
@@ -281,6 +313,50 @@ mod tests {
             )
             .len(),
             1
+        );
+    }
+
+    #[test]
+    fn private_key_text_is_never_echoed() {
+        let pem = format!("-----BEGIN {}-----", "PRIVATE KEY");
+        let end = format!("-----END {}-----", "PRIVATE KEY");
+        // Multi-line key whose base64 happens to contain a word-bounded rule match.
+        let multi = format!("key: |\n  {pem}\n  MIIEvQ/X25519+AbCdEf\n  {end}\n");
+        // Whole key on one line next to a rule keyword.
+        let single = format!("ecdh_key: \"{pem} MHcCAQEEIB/x9Zz {end}\"  # ECDH\n");
+        for text in [multi, single] {
+            let found = scan_text("c.yml", &text, true, false);
+            assert!(found.iter().any(|f| f.rule.id == "PQ401"));
+            for f in &found {
+                assert!(
+                    !f.detail.contains("MII") && !f.detail.contains("MHc"),
+                    "{f:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn crafted_pem_headers_stay_fast() {
+        let text = "-----BEGIN A-----\n".repeat(100_000);
+        let t = std::time::Instant::now();
+        scan_text("x.txt", &text, false, false);
+        let keys = format!("-----BEGIN {}-----\n", "PRIVATE KEY").repeat(70_000);
+        assert!(scan_text("y.txt", &keys, false, false).len() <= 1000);
+        assert!(t.elapsed().as_secs() < 5, "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn display_paths_are_repo_relative_and_safe() {
+        let cwd = Path::new("/repo");
+        assert_eq!(
+            display_path(Some(cwd), Path::new("/repo/src/a.go")),
+            "src/a.go"
+        );
+        assert_eq!(display_path(None, Path::new("./src/a.go")), "src/a.go");
+        assert_eq!(
+            display_path(None, Path::new("a\n::warning::x\u{1b}[31m.py")),
+            "a?::warning::x?[31m.py"
         );
     }
 

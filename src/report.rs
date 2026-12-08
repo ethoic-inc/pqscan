@@ -90,6 +90,19 @@ fn sarif_level(s: Severity) -> &'static str {
     }
 }
 
+/// SARIF wants a URI reference: percent-encode everything except unreserved characters and `/`.
+fn uri_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn security_severity(s: Severity) -> &'static str {
     match s {
         Severity::High => "7.5",
@@ -122,7 +135,7 @@ pub fn sarif(findings: &[Finding], all_rules: &[RuleInfo]) -> Value {
     let results: Vec<Value> = findings
         .iter()
         .map(|f| {
-            let mut loc = json!({ "artifactLocation": { "uri": f.location } });
+            let mut loc = json!({ "artifactLocation": { "uri": uri_path(&f.location) } });
             if let Some(l) = f.line {
                 loc["region"] = json!({ "startLine": l });
             }

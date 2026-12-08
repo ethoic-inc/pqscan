@@ -7,6 +7,6 @@ Public open-source repo from Ethoic Inc. Everything here is public: no credentia
 - Gate before every PR: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 - Pin third-party Actions to full commit SHAs with the version in a comment.
 - Rules: see CONTRIBUTING.md. Never print private key material; never give post-quantum credit the code does not show.
-- Releases, crates.io publishing and Marketplace listing need Jake's explicit OK each time.
+- Releases, crates.io publishing and Marketplace listing need the maintainer's explicit OK each time.
 - Commit as the GitHub noreply address.
 - Update `docs/HANDOFF.md` in the same PR when state, decisions or next steps change.

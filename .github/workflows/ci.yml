@@ -82,7 +82,7 @@ jobs:
       # Exercises the download, checksum and provenance path users get from a version tag.
       # Our own release tag; immutable releases keep it fixed. Bump after each release.
       - name: Scan with the latest release
-        uses: ethoic-inc/pqscan@v0.1.0
+        uses: ethoic-inc/pqscan@v1.0.0
         with:
           path: examples/demo
           fail-on: never

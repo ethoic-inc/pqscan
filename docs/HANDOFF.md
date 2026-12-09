@@ -1,11 +1,12 @@
 # Handoff
 
-Updated 2026-12-08.
+Updated 2026-12-09.
 
 ## State
 
-- v0.1.0 is built on `claude/initial-scanner`: Rust CLI (`scan`, `tls`, `rules`), text/JSON/SARIF output, composite Action, CI, release workflow.
-- Not yet public: the `ethoic-inc/pqscan` repo, first release, crates.io and Marketplace listing all wait on the maintainer's OK.
+- Live and open source (MIT): v1.0.0 released 2026-12-08 from `main` (immutable release; all three binaries pass checksum and `gh attestation verify`).
+- crates.io: `pqscan` 1.0.0 published 2026-12-09; a clean `cargo install pqscan --locked` reports `pqscan 1.0.0`.
+- GitHub Marketplace: listed as "PQScan" (Security, Code quality) at https://github.com/marketplace/actions/pqscan.
 
 ## Verified locally
 
@@ -17,11 +18,9 @@ Updated 2026-12-08.
 
 ## Next
 
-1. Live: v0.1.0 released 2026-12-08 (immutable releases on; macOS binary checksum and provenance verified by hand). v1.0.0 is prepared on this branch.
-2. Maintainer: `cargo login` with a crates.io token, then `cargo publish --locked` from main after this merges (name `pqscan` was free on 2026-12-08).
-3. Tag `v1.0.0`; then in the release's web UI tick "Publish this Action to the GitHub Marketplace" (needs the org's Developer Agreement and 2FA; web UI only). The name "PQScan" had no Marketplace match on 2026-12-08.
-4. After each release, bump the `release-action` CI job and the README pin to the new tag.
-5. GitHub macOS runners are capacity-limited: a job cancelled with 0 steps ("not acquired by Runner") is a rerun, not a code failure.
+1. Releasing: bump `Cargo.toml` and `CHANGELOG.md`, merge, tag `vX.Y.Z`; the release workflow builds and attaches binaries. Then `cargo publish --locked` from main (maintainer's crates.io token; the account needs a verified email). In the release's web UI, keep "Publish this Action to the GitHub Marketplace" ticked (needs a passkey; a sudo prompt can drop the form, so re-submit after confirming).
+2. After each release, bump the `release-action` CI job and the README pin to the new tag.
+3. GitHub macOS runners are capacity-limited: a job cancelled with 0 steps ("not acquired by Runner") is a rerun, not a code failure.
 
 ## Known limits
 

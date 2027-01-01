@@ -13,3 +13,7 @@ Public open-source repo from Ethoic Inc. Everything here is public: no credentia
 
 ## Release (autonomous release rule)
 Merging to main deploys: no. No deploying workflow on `main`, Pages project or other hookup (checked 2026-12-13); releases publish only on a `v*.*.*` tag and Action users pin tags.
+- **Before:** record `git rev-parse origin/main`.
+- **Deploy:** merge-only on `main` (GitHub releases publish on a `v*.*.*` tag; `crates.io` publishes manually via `cargo publish --locked` from `main`; both require maintainer approval).
+- **Health check:** `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` exits 0.
+- **Rollback:** open and merge a revert PR on `main`.
